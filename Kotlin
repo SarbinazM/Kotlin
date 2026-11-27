@@ -1,0 +1,147 @@
+import java.util.PriorityQueue
+
+enum class Priority(val rank: Int) {
+    HIGH(1),
+    MEDIUM(2),
+    LOW(3)
+}
+
+enum class TaskStatus {
+    PENDING,
+    RUNNING,
+    COMPLETED,
+    FAILED
+}
+
+data class TaskResult(
+    val taskId: String,
+    val title: String,
+    val priority: Priority,
+    val status: TaskStatus,
+    val output: String? = null,
+    val error: String? = null
+)
+
+abstract class BaseTask(
+    val id: String,
+    val title: String,
+    val priority: Priority,
+    private val sequence: Long
+) : Comparable<BaseTask> {
+
+    override fun compareTo(other: BaseTask): Int {
+        val byPriority = this.priority.rank.compareTo(other.priority.rank)
+        return if (byPriority != 0) byPriority else this.sequence.compareTo(other.sequence)
+    }
+
+    fun execute(): TaskResult {
+        onStart()
+        return try {
+            val resultText = runAction()
+            onSuccess(resultText)
+            TaskResult(
+                taskId = id,
+                title = title,
+                priority = priority,
+                status = TaskStatus.COMPLETED,
+                output = resultText
+            )
+        } catch (ex: Exception) {
+            onFailure(ex)
+            TaskResult(
+                taskId = id,
+                title = title,
+                priority = priority,
+                status = TaskStatus.FAILED,
+                error = ex.message ?: "Noma'lum xato"
+            )
+        }
+    }
+
+    protected abstract fun runAction(): String
+
+    open fun onStart() {
+        println("▶ Boshlandi: [$priority] #$id — $title")
+    }
+
+    open fun onSuccess(output: String) {
+        println("✔ Yakunlandi: #$id -> $output")
+    }
+
+    open fun onFailure(ex: Exception) {
+        println("✖ Xato (#$id): ${ex.message}")
+    }
+}
+
+class ActionTask(
+    id: String,
+    title: String,
+    priority: Priority,
+    sequence: Long,
+    private val block: () -> String
+) : BaseTask(id, title, priority, sequence) {
+
+    override fun runAction(): String = block()
+}
+
+class TaskScheduler {
+    private val queue = PriorityQueue<BaseTask>()
+    private val history = mutableListOf<TaskResult>()
+    private var seqCounter: Long = 0L
+
+    fun submit(id: String, title: String, priority: Priority, block: () -> String) {
+        require(id.isNotBlank()) { "Vazifa ID bo'sh bo'lmasligi kerak" }
+        val task = ActionTask(
+            id = id,
+            title = title,
+            priority = priority,
+            sequence = ++seqCounter,
+            block = block
+        )
+        queue.add(task)
+    }
+
+    fun runAll(): List<TaskResult> {
+        while (queue.isNotEmpty()) {
+            val task = queue.poll()
+            val result = task.execute()
+            history.add(result)
+        }
+        return history.toList()
+    }
+
+    fun printSummary() {
+        println("\n=== Yakuniy hisobot ===")
+        for (item in history) {
+            val detail = when (item.status) {
+                TaskStatus.COMPLETED -> "natija=${item.output}"
+                TaskStatus.FAILED -> "xato=${item.error}"
+                else -> ""
+            }
+            println("[${item.status}] #${item.taskId} (${item.priority}) ${item.title} | $detail")
+        }
+    }
+}
+
+fun main() {
+    val scheduler = TaskScheduler()
+
+    scheduler.submit("k-1", "Haftalik hisobot yaratish", Priority.LOW) {
+        "report_nov_2026.pdf"
+    }
+
+    scheduler.submit("k-2", "To'lov sessiyasini tekshirish", Priority.HIGH) {
+        "PAYMENT_OK"
+    }
+
+    scheduler.submit("k-3", "Tashqi servis bilan sinxronlash", Priority.MEDIUM) {
+        throw IllegalStateException("Timeout: servis javob bermadi")
+    }
+
+    scheduler.submit("k-4", "Xavfsizlik kalitlarini yangilash", Priority.HIGH) {
+        "KEYS_ROTATED"
+    }
+
+    scheduler.runAll()
+    scheduler.printSummary()
+}
